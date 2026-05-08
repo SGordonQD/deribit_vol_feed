@@ -137,9 +137,13 @@ async def start_live_state_consumer(
     settings: Settings,
     topic: str,
     group_id: str | None,
+    *,
+    use_group_subscription: bool = False,
 ) -> tuple[AIOKafkaConsumer, dict[TopicPartition, int]]:
     partitions = await topic_partitions(settings, topic)
+    consumer_topics = [topic] if use_group_subscription else []
     consumer = AIOKafkaConsumer(
+        *consumer_topics,
         bootstrap_servers=settings.kafka_bootstrap_servers,
         group_id=group_id,
         enable_auto_commit=False,
@@ -148,18 +152,32 @@ async def start_live_state_consumer(
     await consumer.start()
     if not partitions:
         return consumer, {}
-    consumer.assign(partitions)
+    if use_group_subscription:
+        deadline = time.monotonic() + 30.0
+        assigned = consumer.assignment()
+        while not assigned and time.monotonic() < deadline:
+            await asyncio.sleep(0.1)
+            assigned = consumer.assignment()
+        if not assigned:
+            raise RuntimeError(f"Timed out waiting for assignment for {topic}")
+        partitions = sorted(assigned, key=lambda item: item.partition)
+    else:
+        consumer.assign(partitions)
     end = await consumer.end_offsets(partitions)
     for topic_partition in partitions:
         consumer.seek(topic_partition, end[topic_partition])
+    if group_id is not None:
+        await consumer.commit()
     return consumer, end
 
 
-async def drain_live_updates(consumer: AIOKafkaConsumer, latest: dict[str, dict]) -> set[str]:
+async def drain_live_updates(consumer: AIOKafkaConsumer, latest: dict[str, dict], *, commit: bool = False) -> set[str]:
     changed_keys: set[str] = set()
     while True:
         batch = await consumer.getmany(timeout_ms=50, max_records=1000)
         if not batch:
+            if commit and changed_keys:
+                await consumer.commit()
             return changed_keys
         for messages in batch.values():
             for message in messages:
@@ -171,6 +189,8 @@ async def drain_live_updates(consumer: AIOKafkaConsumer, latest: dict[str, dict]
                 else:
                     latest[key] = json_loads(message.value)
                 changed_keys.add(key)
+        if commit:
+            await consumer.commit()
 
 
 async def publish_vol_records(
@@ -782,7 +802,12 @@ async def run_vol_feed(settings: Settings) -> None:
         bootstrap_compacted_topic(settings, settings.book_state_topic),
         bootstrap_compacted_topic(settings, settings.reference_state_topic),
     )
-    book_consumer, _ = await start_live_state_consumer(settings, settings.book_state_topic, None)
+    book_consumer, _ = await start_live_state_consumer(
+        settings,
+        settings.book_state_topic,
+        settings.vol_builder_group_id,
+        use_group_subscription=True,
+    )
     reference_consumer, _ = await start_live_state_consumer(settings, settings.reference_state_topic, None)
     producer = AIOKafkaProducer(bootstrap_servers=settings.kafka_bootstrap_servers)
     await producer.start()
@@ -794,7 +819,7 @@ async def run_vol_feed(settings: Settings) -> None:
 
         while True:
             book_updates, reference_updates = await asyncio.gather(
-                drain_live_updates(book_consumer, books),
+                drain_live_updates(book_consumer, books, commit=True),
                 drain_live_updates(reference_consumer, references),
             )
             if not book_updates and not reference_updates:

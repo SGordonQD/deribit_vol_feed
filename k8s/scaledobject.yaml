@@ -1,0 +1,24 @@
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: deribit-vol-feed
+  namespace: market-data
+  labels:
+    app.kubernetes.io/name: deribit-vol-feed
+    app.kubernetes.io/component: vol-feed
+    app.kubernetes.io/part-of: deribit-market-data
+spec:
+  scaleTargetRef:
+    name: deribit-vol-feed
+  pollingInterval: 15
+  cooldownPeriod: 300
+  minReplicaCount: 1
+  maxReplicaCount: 4
+  triggers:
+    - type: kafka
+      metadata:
+        bootstrapServers: 172.31.20.65:29092
+        consumerGroup: vol_builder.deribit
+        topic: quotes.book_state.deribit
+        lagThreshold: "1000"
+        offsetResetPolicy: latest
