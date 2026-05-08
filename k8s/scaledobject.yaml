@@ -13,7 +13,7 @@ spec:
   pollingInterval: 15
   cooldownPeriod: 300
   minReplicaCount: 1
-  maxReplicaCount: 4
+  maxReplicaCount: 1
   triggers:
     - type: kafka
       metadata:
