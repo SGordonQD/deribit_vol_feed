@@ -95,6 +95,8 @@ def test_vol_topic_builder_emits_snapshot_state_and_delta() -> None:
     assert set(by_key) == {"BTC:2026-05-15:65000", "BTC:2026-05-22:70000"}
     state, delta = by_key["BTC:2026-05-15:65000"]
     assert state is not None
+    assert state["exchange"] == "deribit"
+    assert delta["exchange"] == "deribit"
     assert state["forward"] == 78_749.56
     assert state["vol_reference_price"] == 78_749.56
     assert state["index_spot_price"] == 78_721.93
@@ -154,3 +156,44 @@ def test_vectorized_builder_returns_five_deep_vol_ladder() -> None:
     assert row["asks"]
     assert row["bids"][0]["price"] > 0
     assert row["asks"][0]["price"] > 0
+
+
+def test_vol_topic_builder_filters_to_configured_currency_shard() -> None:
+    books = _books()
+    books.update(
+        {
+            "ETH:2026-05-15:ETH-15MAY26-3500-C": {
+                "ccy": "ETH",
+                "expiry": "2026-05-15",
+                "expiry_ts": 1_778_832_000_000,
+                "instrument": "ETH-15MAY26-3500-C",
+                "strike": 3_500,
+                "option_type": "C",
+                "bids": [[0.12, 4.0]],
+                "asks": [[0.13, 5.0]],
+            }
+        }
+    )
+    references = _references()
+    references["ETH:SPOT"] = {
+        "kind": "spot",
+        "ccy": "ETH",
+        "expiry": "SPOT",
+        "reference_price": 3_800.0,
+    }
+    references["ETH:2026-05-15"] = {
+        "kind": "future",
+        "ccy": "ETH",
+        "expiry": "2026-05-15",
+        "expiry_ts": 1_778_832_000_000,
+        "reference_price": 3_810.0,
+    }
+    builder = VolTopicBuilder(Settings(vol_depth=5, vol_exchange="deribit", vol_ccy="ETH"))
+
+    records = builder.build_records(books, references, now_ms=1_777_000_000_000)
+
+    assert [key for key, _, _ in records] == ["ETH:2026-05-15:3500"]
+    state = records[0][1]
+    assert state is not None
+    assert state["exchange"] == "deribit"
+    assert state["ccy"] == "ETH"

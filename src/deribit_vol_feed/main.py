@@ -171,7 +171,13 @@ async def start_live_state_consumer(
     return consumer, end
 
 
-async def drain_live_updates(consumer: AIOKafkaConsumer, latest: dict[str, dict], *, commit: bool = False) -> set[str]:
+async def drain_live_updates(
+    consumer: AIOKafkaConsumer,
+    latest: dict[str, dict],
+    *,
+    settings: Settings | None = None,
+    commit: bool = False,
+) -> set[str]:
     changed_keys: set[str] = set()
     while True:
         batch = await consumer.getmany(timeout_ms=50, max_records=1000)
@@ -185,9 +191,17 @@ async def drain_live_updates(consumer: AIOKafkaConsumer, latest: dict[str, dict]
                     continue
                 key = message.key.decode("utf-8")
                 if message.value is None:
-                    latest.pop(key, None)
+                    removed = latest.pop(key, None)
+                    if removed is None:
+                        continue
                 else:
-                    latest[key] = json_loads(message.value)
+                    state = json_loads(message.value)
+                    if settings is not None and not _state_matches_shard(state, settings):
+                        removed = latest.pop(key, None)
+                        if removed is None:
+                            continue
+                    else:
+                        latest[key] = state
                 changed_keys.add(key)
         if commit:
             await consumer.commit()
@@ -309,6 +323,19 @@ def _ccy_from_reference_key(key: str, references: dict[str, dict]) -> str | None
         return None
     ccy = str(state.get("ccy", "")).upper()
     return ccy or None
+
+
+def _state_matches_shard(state: dict[str, Any], settings: Settings) -> bool:
+    if settings.vol_ccy is not None and str(state.get("ccy", "")).upper() != settings.vol_ccy:
+        return False
+    state_exchange = str(state.get("exchange") or settings.vol_exchange).lower()
+    return state_exchange == settings.vol_exchange.lower()
+
+
+def _filter_state_shard(states: dict[str, dict], settings: Settings) -> dict[str, dict]:
+    if settings.vol_ccy is None and settings.vol_exchange == "deribit":
+        return states
+    return {key: state for key, state in states.items() if _state_matches_shard(state, settings)}
 
 
 def _find_reference(references: dict[str, dict], ccy: str, expiry: str, expiry_ts: int) -> tuple[str, dict[str, Any]] | tuple[None, None]:
@@ -561,6 +588,7 @@ def _normalise_levels(side: str, levels: list[dict[str, Any]]) -> list[dict[str,
 
 def _state_payload(
     *,
+    exchange: str,
     ccy: str,
     expiry: str,
     expiry_ts: int,
@@ -580,6 +608,7 @@ def _state_payload(
     future_underlying_price = _float_or_none(reference_state.get("underlying_price"))
     smile_atm = forward
     return {
+        "exchange": exchange,
         "ccy": ccy,
         "expiry": expiry,
         "expiry_ts": expiry_ts,
@@ -614,6 +643,7 @@ def _levels_diff(previous: list[dict[str, Any]], current: list[dict[str, Any]]) 
 
 def _delete_delta(state: dict[str, Any], received_ts: int) -> dict[str, Any]:
     return {
+        "exchange": state.get("exchange", "deribit"),
         "ccy": state["ccy"],
         "expiry": state["expiry"],
         "expiry_ts": state["expiry_ts"],
@@ -638,6 +668,7 @@ def _delta_payload(previous: dict[str, Any] | None, current: dict[str, Any]) -> 
     current_bids = current.get("bids", [])
     current_asks = current.get("asks", [])
     return {
+        "exchange": current.get("exchange", "deribit"),
         "ccy": current["ccy"],
         "expiry": current["expiry"],
         "expiry_ts": current["expiry_ts"],
@@ -679,6 +710,8 @@ class VolTopicBuilder:
     ) -> list[tuple[str, dict | None, dict]]:
         current_ms = int(time.time() * 1000) if now_ms is None else now_ms
         records: list[tuple[str, dict | None, dict]] = []
+        books = _filter_state_shard(books, self.settings)
+        references = _filter_state_shard(references, self.settings)
         books_by_group = _book_groups(books, current_ms)
         current_groups = set(books_by_group)
         target_groups = current_groups if dirty_groups is None else {group for group in dirty_groups if group in current_groups}
@@ -711,6 +744,7 @@ class VolTopicBuilder:
                 current_group_keys.add(key)
                 sequence = self.sequences.get(key, 0) + 1
                 state = _state_payload(
+                    exchange=self.settings.vol_exchange,
                     ccy=ccy,
                     expiry=expiry,
                     expiry_ts=expiry_ts,
@@ -802,6 +836,8 @@ async def run_vol_feed(settings: Settings) -> None:
         bootstrap_compacted_topic(settings, settings.book_state_topic),
         bootstrap_compacted_topic(settings, settings.reference_state_topic),
     )
+    books = _filter_state_shard(books, settings)
+    references = _filter_state_shard(references, settings)
     book_consumer, _ = await start_live_state_consumer(
         settings,
         settings.book_state_topic,
@@ -819,8 +855,8 @@ async def run_vol_feed(settings: Settings) -> None:
 
         while True:
             book_updates, reference_updates = await asyncio.gather(
-                drain_live_updates(book_consumer, books, commit=True),
-                drain_live_updates(reference_consumer, references),
+                drain_live_updates(book_consumer, books, settings=settings, commit=True),
+                drain_live_updates(reference_consumer, references, settings=settings),
             )
             if not book_updates and not reference_updates:
                 await asyncio.sleep(0.1)

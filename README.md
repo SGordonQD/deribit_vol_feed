@@ -31,9 +31,25 @@ Outputs:
 - `VOL_DELTA_TOPIC` default `quotes.vol_delta.deribit`
 
 Useful controls:
+- `VOL_EXCHANGE` default `deribit`
+- `VOL_CCY` optional currency shard such as `BTC` or `ETH`
 - `VOL_DEPTH` default `5`
 - `VOL_FEE_RATE` default `0.03`
 - `VOL_FEE_CAP` default `12.5`
+
+## Sharding
+
+The service can run as one full-cache builder or as explicit exchange/currency shards.
+
+For a shard, set:
+
+```text
+VOL_EXCHANGE=deribit
+VOL_CCY=BTC
+VOL_BUILDER_GROUP_ID=vol_builder.deribit.BTC
+```
+
+Use one deployment per `exchange + currency` pair. Each shard joins its own Kafka consumer group, filters book/reference state to that slice, and publishes only that slice. Current output keys remain `CCY:EXPIRY:STRIKE` for consumer compatibility; use separate output topics per exchange or coordinate an exchange-prefixed key migration before combining exchanges into shared output topics.
 
 ## Message shape
 
@@ -47,6 +63,7 @@ The value contains:
 
 ```json
 {
+  "exchange": "deribit",
   "ccy": "BTC",
   "expiry": "2026-05-15",
   "strike": 65000.0,

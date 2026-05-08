@@ -32,6 +32,8 @@ spec:
               value: "172.31.20.65:29092"
             - name: VOL_BUILDER_GROUP_ID
               value: "vol_builder.deribit"
+            - name: VOL_EXCHANGE
+              value: "deribit"
             - name: BOOK_STATE_TOPIC
               value: "quotes.book_state.deribit"
             - name: REFERENCE_STATE_TOPIC

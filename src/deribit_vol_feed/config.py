@@ -14,6 +14,22 @@ def _float_env(name: str, default: float) -> float:
     return float(value) if value else default
 
 
+def _optional_upper_env(name: str) -> str | None:
+    value = os.getenv(name)
+    return value.upper() if value else None
+
+
+def _vol_builder_group_id_env() -> str:
+    value = os.getenv("VOL_BUILDER_GROUP_ID")
+    if value:
+        return value
+    exchange = os.getenv("VOL_EXCHANGE", "deribit")
+    ccy = os.getenv("VOL_CCY")
+    if ccy:
+        return f"vol_builder.{exchange}.{ccy.upper()}"
+    return f"vol_builder.{exchange}"
+
+
 @dataclass(frozen=True)
 class Settings:
     kafka_bootstrap_servers: str = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "35.177.187.66:9092")
@@ -21,7 +37,9 @@ class Settings:
     reference_state_topic: str = os.getenv("REFERENCE_STATE_TOPIC", "quotes.reference_state.deribit")
     vol_state_topic: str = os.getenv("VOL_STATE_TOPIC", "quotes.vol_state.deribit")
     vol_delta_topic: str = os.getenv("VOL_DELTA_TOPIC", "quotes.vol_delta.deribit")
-    vol_builder_group_id: str = os.getenv("VOL_BUILDER_GROUP_ID", "vol_builder.deribit")
+    vol_exchange: str = os.getenv("VOL_EXCHANGE", "deribit")
+    vol_ccy: str | None = _optional_upper_env("VOL_CCY")
+    vol_builder_group_id: str = _vol_builder_group_id_env()
     vol_depth: int = _int_env("VOL_DEPTH", 5)
     vol_fee_rate: float = _float_env("VOL_FEE_RATE", 0.03)
     vol_fee_cap: float = _float_env("VOL_FEE_CAP", 12.5)
