@@ -1,0 +1,34 @@
+[project]
+name = "deribit_vol_feed"
+version = "0.1.0"
+description = "Standalone Deribit 5-deep option vol publisher"
+authors = [
+    {name = "Sean Gordon"},
+]
+dependencies = [
+    "aiokafka>=0.12.0",
+    "orjson>=3.11.8",
+    "fast-vollib>=0.1.4",
+]
+requires-python = "==3.13.*"
+readme = "README.md"
+license = {text = "MIT"}
+
+[tool.pdm]
+distribution = false
+
+[tool.pdm.dev-dependencies]
+dev = [
+    "pytest>=9.0.3",
+]
+
+[project.scripts]
+vol-feed = "deribit_vol_feed.main:main"
+setup-topics = "deribit_vol_feed.topics:main"
+
+[tool.pdm.scripts]
+vol-feed = {shell = "PYTHONPATH=src python -m deribit_vol_feed.main"}
+setup-topics = {shell = "PYTHONPATH=src python -m deribit_vol_feed.topics"}
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]

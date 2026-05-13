@@ -1,0 +1,67 @@
+image: atlassian/default-image:4
+
+definitions:
+  services:
+    docker:
+      memory: 3072
+  steps:
+    - step: &test
+        name: Test
+        image: python:3.13-slim
+        caches:
+          - pip
+        script:
+          - pip install --no-cache-dir pdm==2.26.8
+          - pdm sync -d
+          - pdm run pytest -q
+    - step: &build_push
+        name: Build and push image
+        services:
+          - docker
+        caches:
+          - docker
+        script:
+          - export IMAGE_NAME="deribit-vol-feed"
+          - export IMAGE_TAG="${BITBUCKET_COMMIT}"
+          - export IMAGE_URI="381492115991.dkr.ecr.eu-west-2.amazonaws.com/${IMAGE_NAME}:${IMAGE_TAG}"
+          - docker build -t "${IMAGE_NAME}" .
+          - pipe: atlassian/aws-ecr-push-image:2.6.0
+            variables:
+              AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
+              AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
+              AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION}
+              IMAGE_NAME: ${IMAGE_NAME}
+              TAGS: "${IMAGE_TAG} ${BITBUCKET_BUILD_NUMBER}"
+          - printf "IMAGE_URI=%s\n" "${IMAGE_URI}" > deployment.env
+        artifacts:
+          - deployment.env
+    - step: &deploy
+        name: Deploy to EKS
+        deployment: production
+        script:
+          - source deployment.env
+          - 'sed -i "s|image: 381492115991.dkr.ecr.eu-west-2.amazonaws.com/deribit-vol-feed:.*|image: ${IMAGE_URI}|g" k8s/deployment.yaml'
+          - pipe: atlassian/aws-eks-kubectl-run:3.0.0
+            variables:
+              AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
+              AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
+              AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION}
+              CLUSTER_NAME: ${AWS_EKS_CLUSTER_NAME}
+              KUBECTL_COMMAND: "apply"
+              KUBECTL_APPLY_ARGS: "-k"
+              RESOURCE_PATH: "k8s"
+
+pipelines:
+  pull-requests:
+    "**":
+      - step: *test
+  branches:
+    main:
+      - step: *test
+      - step: *build_push
+      - step: *deploy
+  custom:
+    deploy-production:
+      - step: *test
+      - step: *build_push
+      - step: *deploy
