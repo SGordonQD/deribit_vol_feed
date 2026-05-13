@@ -1,65 +1,52 @@
-# deribit_vol_feed
+# Deribit Vol Feed
 
-Standalone Deribit vol publisher.
+Deribit Vol Feed is a real-time crypto options implied volatility feed. It consumes Deribit option order book data and reference prices from Kafka, calculates five-level bid and ask implied volatility ladders for each strike and expiry, and publishes normalized volatility state and delta topics for downstream pricing, volatility surface, and analytics systems.
 
-This service consumes:
-- `quotes.book_state.deribit`
-- `quotes.reference_state.deribit`
+Live dashboard: [DerivaSys Crypto Options Volatility Surface Dashboard](https://dashboard.derivasys.com/)
 
-and publishes:
-- `quotes.vol_state.deribit`
-- `quotes.vol_delta.deribit`
+## What It Does
 
-It turns the 5-deep option books from `deribit_book_feed` into per-strike bid/ask volatility ladders. Each strike row carries up to five bid vol levels and five ask vol levels, including the source instrument and option type for every level.
+- Consumes `quotes.book_state.deribit`
+- Consumes `quotes.reference_state.deribit`
+- Publishes `quotes.vol_state.deribit`
+- Publishes `quotes.vol_delta.deribit`
 
-## Current reference logic
+The service converts 5-deep option books into per-strike implied volatility ladders. Each row includes the best bid vol, best ask vol, up to five bid levels, up to five ask levels, and the source instrument metadata needed by downstream consumers.
 
-- Input book prices come from `quotes.book_state.deribit`
-- Forward / mark reference comes from `quotes.reference_state.deribit`
-- Current vols use the exact expiry reference mark from `quotes.reference_state.deribit`
-- `smile_atm` is currently set to that same reference mark
-- Interpolated ATM can be layered in later without changing the repo boundary
+## Why It Exists
 
-## Topics
+This service is the market-data bridge between raw Deribit option quotes and trader-facing crypto volatility products. It is designed for:
 
-Inputs:
-- `BOOK_STATE_TOPIC` default `quotes.book_state.deribit`
-- `REFERENCE_STATE_TOPIC` default `quotes.reference_state.deribit`
+- Crypto options volatility surfaces
+- Real-time implied volatility analytics
+- Smile, skew, and term-structure monitoring
+- Kafka-based derivatives market-data pipelines
+- Low-latency downstream consumers that need both state and delta streams
 
-Outputs:
-- `VOL_STATE_TOPIC` default `quotes.vol_state.deribit`
-- `VOL_DELTA_TOPIC` default `quotes.vol_delta.deribit`
+## How It Works
 
-Useful controls:
-- `VOL_EXCHANGE` default `deribit`
-- `VOL_CCY` optional currency shard such as `BTC` or `ETH`
-- `VOL_DEPTH` default `5`
-- `VOL_FEE_RATE` default `0.03`
-- `VOL_FEE_CAP` default `12.5`
+1. Bootstraps the latest compacted book-state and reference-state topics.
+2. Groups option books by currency and expiry.
+3. Uses the expiry reference price as the forward input for Black implied volatility.
+4. Adjusts option prices for fees before solving vols.
+5. Publishes full state records and incremental delta records keyed by `CCY:EXPIRY:STRIKE`.
 
-## Sharding
+Current reference logic:
 
-The service can run as one full-cache builder or as explicit exchange/currency shards.
+- Book prices come from `quotes.book_state.deribit`
+- Forward and mark reference come from `quotes.reference_state.deribit`
+- Current vols use the exact expiry reference mark
+- `smile_atm` currently matches that same expiry reference mark
 
-For a shard, set:
+## Output Schema
 
-```text
-VOL_EXCHANGE=deribit
-VOL_CCY=BTC
-VOL_BUILDER_GROUP_ID=vol_builder.deribit.BTC
-```
-
-Use one deployment per `exchange + currency` pair. Each shard joins its own Kafka consumer group, filters book/reference state to that slice, and publishes only that slice. Current output keys remain `CCY:EXPIRY:STRIKE` for consumer compatibility; use separate output topics per exchange or coordinate an exchange-prefixed key migration before combining exchanges into shared output topics.
-
-## Message shape
-
-`quotes.vol_state.deribit` is keyed by:
+`quotes.vol_state.deribit` keys are shaped like:
 
 ```text
 BTC:2026-05-15:65000
 ```
 
-The value contains:
+Example value:
 
 ```json
 {
@@ -86,7 +73,36 @@ The value contains:
 }
 ```
 
-## Run
+## Configuration
+
+Core environment variables:
+
+- `BOOK_STATE_TOPIC` default `quotes.book_state.deribit`
+- `REFERENCE_STATE_TOPIC` default `quotes.reference_state.deribit`
+- `VOL_STATE_TOPIC` default `quotes.vol_state.deribit`
+- `VOL_DELTA_TOPIC` default `quotes.vol_delta.deribit`
+- `VOL_EXCHANGE` default `deribit`
+- `VOL_CCY` optional shard such as `BTC` or `ETH`
+- `VOL_DEPTH` default `5`
+- `VOL_FEE_RATE` default `0.03`
+- `VOL_FEE_CAP` default `12.5`
+- `VOL_BUILDER_GROUP_ID` defaults from exchange and optional currency shard
+
+## Sharding
+
+The service can run as a full Deribit builder or as an exchange/currency shard.
+
+Example shard:
+
+```text
+VOL_EXCHANGE=deribit
+VOL_CCY=BTC
+VOL_BUILDER_GROUP_ID=vol_builder.deribit.BTC
+```
+
+Use one deployment per `exchange + currency` pair. Each shard filters input state to its slice and publishes only that slice.
+
+## Run Locally
 
 ```bash
 pdm install
@@ -94,7 +110,7 @@ pdm run setup-topics
 pdm run vol-feed
 ```
 
-Override the broker if needed:
+Override Kafka if needed:
 
 ```bash
 KAFKA_BOOTSTRAP_SERVERS=172.31.20.65:29092 pdm run vol-feed
@@ -102,15 +118,8 @@ KAFKA_BOOTSTRAP_SERVERS=172.31.20.65:29092 pdm run vol-feed
 
 ## Docker
 
-Build:
-
 ```bash
 docker build -t deribit-vol-feed .
-```
-
-Run:
-
-```bash
 docker run --rm \
   -e KAFKA_BOOTSTRAP_SERVERS=172.31.20.65:29092 \
   deribit-vol-feed
@@ -118,25 +127,25 @@ docker run --rm \
 
 ## Kubernetes
 
-The `k8s/` directory deploys the writer pods into the existing `market-data` namespace on the `market-data` EKS cluster in `eu-west-2`.
+The `k8s/` manifests deploy the feed into the existing `market-data` namespace on the `market-data` EKS cluster in `eu-west-2`.
 
 ```bash
 kubectl apply -k k8s
 kubectl logs -n market-data deploy/deribit-vol-feed -f
 ```
 
-## Bitbucket CI/CD
+## CI/CD
 
 `bitbucket-pipelines.yml` runs tests on pull requests. On `main`, it tests, builds the Docker image, pushes it to ECR, and applies the Kubernetes manifests to EKS.
 
-Set these Bitbucket repository or deployment variables:
+Required Bitbucket variables:
 
 - `AWS_ACCESS_KEY_ID`
-- `AWS_SECRET_ACCESS_KEY` as a secured variable
+- `AWS_SECRET_ACCESS_KEY`
 - `AWS_DEFAULT_REGION=eu-west-2`
 - `AWS_EKS_CLUSTER_NAME=market-data`
 
-The pipeline publishes images to:
+Published image repository:
 
 ```text
 381492115991.dkr.ecr.eu-west-2.amazonaws.com/deribit-vol-feed
