@@ -113,7 +113,7 @@ pdm run vol-feed
 Override Kafka if needed:
 
 ```bash
-KAFKA_BOOTSTRAP_SERVERS=172.31.20.65:29092 pdm run vol-feed
+KAFKA_BOOTSTRAP_SERVERS=your-kafka-bootstrap-host:9092 pdm run vol-feed
 ```
 
 ## Docker
@@ -121,17 +121,17 @@ KAFKA_BOOTSTRAP_SERVERS=172.31.20.65:29092 pdm run vol-feed
 ```bash
 docker build -t deribit-vol-feed .
 docker run --rm \
-  -e KAFKA_BOOTSTRAP_SERVERS=172.31.20.65:29092 \
+  -e KAFKA_BOOTSTRAP_SERVERS=your-kafka-bootstrap-host:9092 \
   deribit-vol-feed
 ```
 
 ## Kubernetes
 
-The `k8s/` manifests deploy the feed into the existing `market-data` namespace on the `market-data` EKS cluster in `eu-west-2`.
+The `k8s/` manifests are example manifests. Replace the placeholder namespace, image, and Kafka bootstrap settings with values for your own environment before applying them.
 
 ```bash
 kubectl apply -k k8s
-kubectl logs -n market-data deploy/deribit-vol-feed -f
+kubectl logs -n your-namespace deploy/deribit-vol-feed -f
 ```
 
 ## CI/CD
@@ -142,11 +142,12 @@ Required Bitbucket variables:
 
 - `AWS_ACCESS_KEY_ID`
 - `AWS_SECRET_ACCESS_KEY`
-- `AWS_DEFAULT_REGION=eu-west-2`
-- `AWS_EKS_CLUSTER_NAME=market-data`
+- `AWS_DEFAULT_REGION`
+- `AWS_EKS_CLUSTER_NAME`
+- `ECR_REPOSITORY_URI`
 
 Published image repository:
 
 ```text
-381492115991.dkr.ecr.eu-west-2.amazonaws.com/deribit-vol-feed
+${ECR_REPOSITORY_URI}
 ```

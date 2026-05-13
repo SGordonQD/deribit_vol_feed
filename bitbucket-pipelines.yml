@@ -23,7 +23,7 @@ definitions:
         script:
           - export IMAGE_NAME="deribit-vol-feed"
           - export IMAGE_TAG="${BITBUCKET_COMMIT}"
-          - export IMAGE_URI="381492115991.dkr.ecr.eu-west-2.amazonaws.com/${IMAGE_NAME}:${IMAGE_TAG}"
+          - export IMAGE_URI="${ECR_REPOSITORY_URI}:${IMAGE_TAG}"
           - docker build -t "${IMAGE_NAME}" .
           - pipe: atlassian/aws-ecr-push-image:2.6.0
             variables:
@@ -40,7 +40,7 @@ definitions:
         deployment: production
         script:
           - source deployment.env
-          - 'sed -i "s|image: 381492115991.dkr.ecr.eu-west-2.amazonaws.com/deribit-vol-feed:.*|image: ${IMAGE_URI}|g" k8s/deployment.yaml'
+          - 'sed -i "s|image: .*|image: ${IMAGE_URI}|g" k8s/deployment.yaml'
           - pipe: atlassian/aws-eks-kubectl-run:3.0.0
             variables:
               AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}

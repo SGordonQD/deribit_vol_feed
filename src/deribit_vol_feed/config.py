@@ -32,7 +32,7 @@ def _vol_builder_group_id_env() -> str:
 
 @dataclass(frozen=True)
 class Settings:
-    kafka_bootstrap_servers: str = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "35.177.187.66:9092")
+    kafka_bootstrap_servers: str = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
     book_state_topic: str = os.getenv("BOOK_STATE_TOPIC", "quotes.book_state.deribit")
     reference_state_topic: str = os.getenv("REFERENCE_STATE_TOPIC", "quotes.reference_state.deribit")
     vol_state_topic: str = os.getenv("VOL_STATE_TOPIC", "quotes.vol_state.deribit")

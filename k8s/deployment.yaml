@@ -2,7 +2,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: deribit-vol-feed
-  namespace: market-data
+  namespace: your-namespace
   labels:
     app.kubernetes.io/name: deribit-vol-feed
     app.kubernetes.io/component: vol-feed
@@ -25,11 +25,11 @@ spec:
       terminationGracePeriodSeconds: 45
       containers:
         - name: deribit-vol-feed
-          image: 381492115991.dkr.ecr.eu-west-2.amazonaws.com/deribit-vol-feed:8
+          image: your-registry.example.com/deribit-vol-feed:latest
           imagePullPolicy: Always
           env:
             - name: KAFKA_BOOTSTRAP_SERVERS
-              value: "172.31.20.65:29092"
+              value: "your-kafka-bootstrap-host:9092"
             - name: VOL_BUILDER_GROUP_ID
               value: "vol_builder.deribit"
             - name: VOL_EXCHANGE
